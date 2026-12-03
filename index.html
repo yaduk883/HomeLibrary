@@ -20,6 +20,7 @@ input:focus,select:focus,textarea:focus{outline:1px solid var(--kw);border-color
 #q{border:0;border-bottom:1px solid var(--line);background:transparent}
 button{background:var(--kw);color:#1e1e1e;border:0;font:inherit;font-weight:500;padding:.4rem 1rem;cursor:pointer;margin-top:.6rem}
 button:hover{background:#6fb0ea}
+button:disabled{opacity:.6;cursor:wait}
 .tbl{overflow-x:auto;margin-top:.8rem}
 table{border-collapse:collapse;width:100%;white-space:nowrap}
 th{color:var(--type);text-align:left;font-weight:500;padding:.3rem 1rem .3rem 0;border-bottom:1px solid var(--line)}
@@ -70,12 +71,13 @@ label{display:block;color:var(--kw);margin:.7rem 0 .2rem}
   <span id="loginMsg"></span>
 
   <div id="admin" class="hidden">
-    <div class="com" style="margin-top:1.2rem"># add a new title (copies a row to paste into the Google Sheet)</div>
+    <div class="com" style="margin-top:1.2rem"># add a new title (saves directly to the Google Sheet)</div>
     <div class="grid">
       <div><label>name</label><input id="an"><label>author</label><input id="aa"><label>language</label><input id="al"><label>date</label><input id="ad" type="date"></div>
       <div><label>copies</label><input id="ac" type="number" min="1" value="1"><label>barcode</label><input id="ab"><label>status</label><select id="av"><option>Available</option><option>Not Available</option></select><label>checked_out_by</label><input id="au"></div>
     </div>
     <label>description</label><textarea id="adesc" rows="3"></textarea>
+    <label for="asecret">sheet_secret</label><input id="asecret" type="password" placeholder="Apps Script SECRET (remembered in this browser)" autocomplete="off">
     <button id="add">add_book()</button>
     <span id="addMsg"></span>
   </div>
@@ -106,6 +108,7 @@ label{display:block;color:var(--kw);margin:.7rem 0 .2rem}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const SHEET_CSV = "https://docs.google.com/spreadsheets/d/10foSwd8HyCbltVFYT5HpuiiQMk9FFIkn-aVhH93_A78/gviz/tq?tqx=out:csv";
+const SHEET_API_URL = "https://script.google.com/macros/s/AKfycbzWe-f_gcUE5lsWmHhIhUUiWJFQqR8zVKjXcHlsix7WiF4hPXoz88G1nq6PkSG2jZ6G/exec";
 const COLS = ['Name of Book','Author','Language','N.o of Copies','Date','BAR CODE','Available/Not','Checked Out By'];
 let books = [];
 const $ = id => document.getElementById(id);
@@ -132,7 +135,7 @@ function parseCSV(text) {
 
 async function load() {
   try {
-    const res = await fetch(SHEET_CSV);
+    const res = await fetch(SHEET_CSV + '&_=' + Date.now());
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = parseCSV(await res.text());
     const head = rows[0].map(h => h.trim());
@@ -337,13 +340,50 @@ $('view').addEventListener('touchend', e => {
   if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
 });
 
-$('add').onclick = () => {
-  const name = $('an').value.trim(), m = $('addMsg');
+// ---------- Add book directly to Google Sheet ----------
+$('asecret').value = localStorage.getItem('yadu_lib_sheet_secret') || '';
+$('asecret').addEventListener('input', e => localStorage.setItem('yadu_lib_sheet_secret', e.target.value));
+
+$('add').onclick = async () => {
+  const name = $('an').value.trim(), secret = $('asecret').value.trim(), m = $('addMsg'), btn = $('add');
   if (!name) { m.innerHTML = ' <span class="err">&nbsp;# enter a book name first</span>'; return; }
-  const row = [name,$('aa').value,$('al').value,$('ac').value,$('ad').value,$('ab').value,$('av').value,$('au').value,$('adesc').value].join('\t');
-  navigator.clipboard.writeText(row).then(
-    () => m.innerHTML = ` <span class="com">&nbsp;# row copied - paste it into the next empty row of the sheet</span>`,
-    () => m.innerHTML = ' <span class="err">&nbsp;# copy failed - allow clipboard access</span>');
+  if (!secret) { m.innerHTML = ' <span class="err">&nbsp;# enter sheet_secret first</span>'; return; }
+
+  const payload = {
+    secret,
+    name,
+    author: $('aa').value.trim(),
+    language: $('al').value.trim(),
+    copies: $('ac').value || '1',
+    date: $('ad').value,
+    barcode: $('ab').value.trim(),
+    status: $('av').value,
+    checked_out_by: $('au').value.trim(),
+    description: $('adesc').value.trim()
+  };
+
+  btn.disabled = true;
+  m.innerHTML = ' <span class="com">&nbsp;# saving to Google Sheet...</span>';
+
+  try {
+    const res = await fetch(SHEET_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || 'Write failed');
+
+    m.innerHTML = ' <span class="com">&nbsp;# book added to sheet</span>';
+    ['an', 'aa', 'al', 'ad', 'ab', 'au', 'adesc'].forEach(id => $(id).value = '');
+    $('ac').value = '1';
+    $('av').value = 'Available';
+    await load();
+  } catch (e) {
+    m.innerHTML = ` <span class="err">&nbsp;# save failed (${esc(e.message)})</span>`;
+  } finally {
+    btn.disabled = false;
+  }
 };
 
 load(); search();
